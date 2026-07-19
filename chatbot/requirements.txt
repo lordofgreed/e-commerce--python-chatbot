@@ -1,0 +1,4 @@
+# Oghaitong Support Chatbot Dependencies
+# This chatbot uses Python's standard library modules (json, sys, re, random, dataclasses, logging, os)
+# to achieve blazing-fast startup and execution speeds when called from Node.js subprocess.
+# No third-party requirements needed!

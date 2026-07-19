@@ -74,21 +74,21 @@ async function startServer() {
   function getFallbackJsReply(message: string): string {
     const lowerMsg = message.toLowerCase();
     if (lowerMsg.includes("shipping") || lowerMsg.includes("delivery")) {
-      return "We offer free standard global shipping on all premium vault items! Delivery usually takes 3-5 business days depending on your region.";
+      return "We offer free standard global shipping on all premium vault items! Delivery usually takes 3-5 business days depending on your region. 🚚";
     } else if (lowerMsg.includes("return") || lowerMsg.includes("refund")) {
-      return "Our policy allows returns within 30 days of delivery. Items must be in pristine condition with their original packaging.";
+      return "Our policy allows returns within 30 days of delivery. Items must be in pristine condition with their original packaging. 🔄";
     } else if (lowerMsg.includes("warranty")) {
-      return "All OGhaitong gear comes with a 1-year limited hardware warranty covering manufacturing defects.";
+      return "All OGhaitong gear comes with a 1-year limited hardware warranty covering manufacturing defects. 🛡️";
     } else if (lowerMsg.includes("contact") || lowerMsg.includes("human")) {
-      return "You can reach our human support squad at support@oghaitong.com or open a priority ticket in your account console.";
+      return "You can reach our human support squad at support@oghaitong.com or open a priority ticket in your account console. 📞";
     } else if (lowerMsg.includes("esports") || lowerMsg.includes("gaming") || lowerMsg.includes("mobile legends")) {
-      return "Looking to gear up for the FAI8 Pro League or AuraHILLS community scrims? Check out our Gaming section for tournament-grade tactical mobile triggers and active cryo-cooling accessories perfect for Mobile Legends: Bang Bang!";
+      return "Looking to gear up for the FAI8 Pro League or AuraHILLS community scrims? Check out our Gaming section for tournament-grade tactical mobile triggers and active cryo-cooling accessories perfect for Mobile Legends: Bang Bang! 🎮";
     } else if (lowerMsg.includes("audio") || lowerMsg.includes("headphone") || lowerMsg.includes("latency")) {
-      return "Our Aura Unleashed Pro series headphones feature dynamic hybrid ANC, 40-hour battery life, and Bluetooth 5.4 zero-latency connection.";
+      return "Our Aura Unleashed Pro series headphones feature dynamic hybrid ANC, 40-hour battery life, and Bluetooth 5.4 zero-latency connection. 🎧";
     } else if (lowerMsg.includes("hello") || lowerMsg.includes("hi ") || lowerMsg.includes("hey")) {
-      return "Hello there! I'm your digital support assistant. Feel free to ask me about shipping, returns, warranty, or gear specifications!";
+      return "Hello 👋\n\nI'm **Oghaitong**, your AI shopping assistant. How can I help you today? ⚡";
     }
-    return "Thanks for reaching out! I couldn't find an exact match for that question. For orders, specific shipping tracking, or custom inquiries, please contact our human team directly at support@oghaitong.com.";
+    return "Thanks for reaching out! I couldn't find an exact match for that question. For orders, specific shipping tracking, or custom inquiries, please contact our human team directly at support@oghaitong.com. 🤝";
   }
 
   // Python-backed chatbot API endpoint
@@ -99,10 +99,18 @@ async function startServer() {
     }
 
     const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
-    const pyProcess = spawn(pythonCmd, [path.join(process.cwd(), 'chatbot.py'), message]);
+    const pyProcess = spawn(pythonCmd, [path.join(process.cwd(), 'chatbot', 'app.py')]);
 
     let stdoutData = '';
     let stderrData = '';
+
+    // Write the full rich request body into the Python process's stdin
+    try {
+      pyProcess.stdin.write(JSON.stringify(req.body));
+      pyProcess.stdin.end();
+    } catch (stdinErr: any) {
+      console.error('Failed to write JSON payload to Python stdin:', stdinErr.message);
+    }
 
     pyProcess.stdout.on('data', (data) => {
       stdoutData += data.toString();
@@ -114,25 +122,82 @@ async function startServer() {
 
     pyProcess.on('close', (code) => {
       if (code !== 0) {
-        console.warn(`Python chatbot.py exited with code ${code}. Stderr: ${stderrData}. Using fallback JS logic.`);
+        console.warn(`Python chatbot app.py exited with code ${code}. Stderr: ${stderrData}. Using fallback JS logic.`);
         const reply = getFallbackJsReply(message);
-        return res.json({ reply, source: 'javascript_fallback' });
+        return res.json({ 
+          reply, 
+          source: 'javascript_fallback',
+          quick_replies: [
+            "📦 Track My Order",
+            "❌ Cancel My Order",
+            "↩ Return / Replace Item",
+            "💰 Refund Status",
+            "🚚 Shipping Information",
+            "💳 Payment Issues",
+            "📍 Update Delivery Address",
+            "🛍 Product Information",
+            "🎁 Offers & Coupons",
+            "📞 Contact Support",
+            "❓ FAQ"
+          ]
+        });
       }
 
       try {
         const result = JSON.parse(stdoutData.trim());
-        return res.json({ reply: result.reply, source: 'python_chatbot' });
+        if (result.error) {
+          throw new Error(result.reply);
+        }
+        return res.json({ 
+          reply: result.reply, 
+          session_state: result.session_state,
+          intent: result.intent,
+          quick_replies: result.quick_replies,
+          source: 'python_chatbot' 
+        });
       } catch (err) {
-        console.error('Failed to parse Python chatbot output:', stdoutData);
+        console.error('Failed to parse Python chatbot output:', stdoutData, err);
         const reply = getFallbackJsReply(message);
-        return res.json({ reply, source: 'javascript_fallback' });
+        return res.json({ 
+          reply, 
+          source: 'javascript_fallback',
+          quick_replies: [
+            "📦 Track My Order",
+            "❌ Cancel My Order",
+            "↩ Return / Replace Item",
+            "💰 Refund Status",
+            "🚚 Shipping Information",
+            "💳 Payment Issues",
+            "📍 Update Delivery Address",
+            "🛍 Product Information",
+            "🎁 Offers & Coupons",
+            "📞 Contact Support",
+            "❓ FAQ"
+          ]
+        });
       }
     });
 
     pyProcess.on('error', (err) => {
       console.warn('Could not spawn Python process. Using fallback JS logic.', err.message);
       const reply = getFallbackJsReply(message);
-      return res.json({ reply, source: 'javascript_fallback' });
+      return res.json({ 
+        reply, 
+        source: 'javascript_fallback',
+        quick_replies: [
+          "📦 Track My Order",
+          "❌ Cancel My Order",
+          "↩ Return / Replace Item",
+          "💰 Refund Status",
+          "🚚 Shipping Information",
+          "💳 Payment Issues",
+          "📍 Update Delivery Address",
+          "🛍 Product Information",
+          "🎁 Offers & Coupons",
+          "📞 Contact Support",
+          "❓ FAQ"
+        ]
+      });
     });
   });
 

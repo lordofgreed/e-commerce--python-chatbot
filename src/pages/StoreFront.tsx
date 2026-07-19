@@ -60,9 +60,90 @@ export default function StoreFront({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState([
-    { role: 'bot', text: '👋 **Hello there, champion!**\n\nI\'m your official **OGhaitong Support AI**. Type **help** to see all available options, or ask me anything about shipping, gaming gear, warranty, and headphones!' }
+    { role: 'bot', text: "Hello 👋\n\nI'm **Oghaitong**, your AI shopping assistant.\n\nHow can I help you today?" }
   ]);
   const [isBotTyping, setIsBotTyping] = useState(false);
+  const [chatSessionState, setChatSessionState] = useState<any>({});
+  const [quickReplies, setQuickReplies] = useState<string[]>([]);
+
+  // Draggable Chat Position State
+  const [chatPosition, setChatPosition] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartPos = useRef({ x: 0, y: 0, width: 0, height: 0 });
+  const chatWindowRef = useRef<HTMLDivElement>(null);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    // Prevent dragging if user clicks a button (like close)
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (!chatWindowRef.current) return;
+    
+    const rect = chatWindowRef.current.getBoundingClientRect();
+    dragStartPos.current = {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height
+    };
+    setIsDragging(true);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (!chatWindowRef.current) return;
+    
+    const touch = e.touches[0];
+    const rect = chatWindowRef.current.getBoundingClientRect();
+    dragStartPos.current = {
+      x: touch.clientX - rect.left,
+      y: touch.clientY - rect.top,
+      width: rect.width,
+      height: rect.height
+    };
+    setIsDragging(true);
+  };
+
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const newX = Math.max(0, Math.min(e.clientX - dragStartPos.current.x, window.innerWidth - dragStartPos.current.width));
+      // Keep proper spacing from header / navigation (min Y of 80px)
+      const newY = Math.max(80, Math.min(e.clientY - dragStartPos.current.y, window.innerHeight - dragStartPos.current.height - 12));
+      setChatPosition({ x: newX, y: newY });
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      const newX = Math.max(0, Math.min(touch.clientX - dragStartPos.current.x, window.innerWidth - dragStartPos.current.width));
+      const newY = Math.max(80, Math.min(touch.clientY - dragStartPos.current.y, window.innerHeight - dragStartPos.current.height - 12));
+      setChatPosition({ x: newX, y: newY });
+    };
+
+    const handleMouseUp = () => setIsDragging(false);
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('touchmove', handleTouchMove, { passive: true });
+    window.addEventListener('touchend', handleMouseUp);
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchend', handleMouseUp);
+    };
+  }, [isDragging]);
+
+  // Chat scroll bottom ref
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isChatOpen && chatBottomRef.current) {
+      setTimeout(() => {
+        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 80);
+    }
+  }, [chatMessages, isBotTyping, isChatOpen]);
 
   // Carousel Refs
   const flashSaleRef = useRef<HTMLDivElement>(null);
@@ -219,23 +300,29 @@ export default function StoreFront({
   // =======================================================================
   // ONLINE PYTHON-BACKED CUSTOMER SUPPORT CHATBOT LOGIC
   // =======================================================================
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-
-    const userMsg = chatInput.trim();
-    
-    // 1. Add user message to UI immediately
-    setChatMessages(prev => [...prev, { role: 'user', text: userMsg }]);
-    setChatInput('');
-    setIsBotTyping(true); // Show typing indicator
-
+  const sendChatToBackend = async (userMsg: string, currentHistory: any[]) => {
     try {
-      // Send message to our Express API proxying the Python if-else chatbot
+      // Reconstruct logged in customer profile from local storage
+      const storedUser = localStorage.getItem('ec_current_user');
+      const currentUserProfile = storedUser ? JSON.parse(storedUser) : null;
+
+      // Reconstruct customer orders history from local storage
+      const storedOrders = localStorage.getItem('ec_orders');
+      const ordersList = storedOrders ? JSON.parse(storedOrders) : [];
+
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userMsg })
+        body: JSON.stringify({
+          message: userMsg,
+          history: currentHistory.slice(-10).map(m => ({ role: m.role, text: m.text })),
+          sessionContext: {
+            session_state: chatSessionState,
+            currentUser: currentUserProfile,
+            orders: ordersList,
+            products: products,
+          }
+        })
       });
       
       if (!response.ok) {
@@ -244,6 +331,12 @@ export default function StoreFront({
       
       const data = await response.json();
       setChatMessages(prev => [...prev, { role: 'bot', text: data.reply }]);
+      if (data.session_state) {
+        setChatSessionState(data.session_state);
+      }
+      if (data.quick_replies) {
+        setQuickReplies(data.quick_replies);
+      }
     } catch (error) {
       console.error('Chatbot error:', error);
       setChatMessages(prev => [
@@ -253,6 +346,32 @@ export default function StoreFront({
     } finally {
       setIsBotTyping(false);
     }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim()) return;
+
+    const userMsg = chatInput.trim();
+    
+    // 1. Add user message to UI immediately
+    const updatedMessages = [...chatMessages, { role: 'user', text: userMsg }];
+    setChatMessages(updatedMessages);
+    setChatInput('');
+    setIsBotTyping(true); // Show typing indicator
+
+    await sendChatToBackend(userMsg, updatedMessages);
+  };
+
+  const handleQuickReplyClick = async (replyText: string) => {
+    if (isBotTyping) return;
+
+    // 1. Add quick reply option as user message to UI immediately
+    const updatedMessages = [...chatMessages, { role: 'user', text: replyText }];
+    setChatMessages(updatedMessages);
+    setIsBotTyping(true); // Show typing indicator
+
+    await sendChatToBackend(replyText, updatedMessages);
   };
 
 
@@ -1296,14 +1415,40 @@ export default function StoreFront({
       <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
         {/* Chat Window */}
         {isChatOpen && (
-          <div className="mb-4 w-80 sm:w-96 bg-slate-950 border border-white/10 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col animate-slide-up origin-bottom-right">
+          <div 
+            ref={chatWindowRef}
+            style={chatPosition ? {
+              position: 'fixed',
+              left: `${chatPosition.x}px`,
+              top: `${chatPosition.y}px`,
+              bottom: 'auto',
+              right: 'auto',
+              margin: 0
+            } : undefined}
+            className="mb-4 w-80 sm:w-96 bg-slate-950 border border-white/10 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col animate-slide-up origin-bottom-right"
+          >
             {/* Header */}
-            <div className="bg-gradient-to-r from-violet-600 to-cyan-500 p-4 flex items-center justify-between">
+            <div 
+              onMouseDown={handleMouseDown}
+              onTouchStart={handleTouchStart}
+              className="bg-gradient-to-r from-violet-600 to-cyan-500 p-4 flex items-center justify-between cursor-move select-none"
+            >
               <div className="flex items-center space-x-2">
-                <HelpCircle className="w-5 h-5 text-white" />
-                <span className="font-bold text-white text-sm">Support</span>
+                <div className="relative">
+                  <div className="w-8 h-8 rounded-full bg-slate-900 border border-cyan-400 flex items-center justify-center font-extrabold text-cyan-400 text-xs shadow-lg">
+                    OG
+                  </div>
+                  <span className="absolute bottom-0 right-0 w-2 h-2 bg-green-500 border border-slate-950 rounded-full animate-pulse"></span>
+                </div>
+                <div>
+                  <h3 className="font-bold text-white text-xs leading-none">Oghaitong</h3>
+                  <span className="text-[10px] text-cyan-200/90 font-medium">Online AI Assistant</span>
+                </div>
               </div>
-              <button onClick={() => setIsChatOpen(false)} className="text-white/80 hover:text-white transition-colors">
+              <button 
+                onClick={() => setIsChatOpen(false)} 
+                className="text-white/80 hover:text-white transition-colors p-1 rounded-full hover:bg-white/10"
+              >
                 <Plus className="w-5 h-5 transform rotate-45" />
               </button>
             </div>
@@ -1374,7 +1519,26 @@ export default function StoreFront({
                   <span className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></span>
                 </div>
               )}
+              {/* Dummy auto-scroll anchor */}
+              <div ref={chatBottomRef} />
             </div>
+
+            {/* Quick Replies list - Only visible after user has sent their first message */}
+            {chatMessages.some(m => m.role === 'user') && quickReplies && quickReplies.length > 0 && (
+              <div className="px-4 pb-3 pt-2 flex flex-col gap-2 max-h-48 overflow-y-auto bg-slate-950/60 border-t border-white/10 scrollbar-thin scrollbar-thumb-slate-700">
+                {quickReplies.map((reply, ridx) => (
+                  <button
+                    key={ridx}
+                    type="button"
+                    onClick={() => handleQuickReplyClick(reply)}
+                    className="w-full text-left text-xs bg-slate-900 hover:bg-cyan-500/10 border border-slate-800 hover:border-cyan-500/30 text-cyan-400 hover:text-white px-3 py-2.5 rounded-xl transition-all duration-200 cursor-pointer shadow-sm font-semibold flex items-center justify-between"
+                  >
+                    <span>{reply}</span>
+                    <span className="text-cyan-500/40 text-[10px]">➔</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Input Area */}
             <form onSubmit={handleSendMessage} className="p-3 bg-slate-950 border-t border-white/10 flex items-center space-x-2">
@@ -1382,10 +1546,14 @@ export default function StoreFront({
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Ask a question..."
+                placeholder="Ask Oghaitong a question..."
                 className="flex-1 bg-slate-900 border border-slate-800 text-white text-sm rounded-full px-4 py-2 focus:outline-none focus:border-cyan-500 transition-colors placeholder:text-slate-500"
               />
-              <button type="submit" disabled={isBotTyping || !chatInput.trim()} className="w-9 h-9 rounded-full bg-cyan-500 text-slate-950 flex items-center justify-center hover:bg-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0">
+              <button 
+                type="submit" 
+                disabled={isBotTyping || !chatInput.trim()} 
+                className="w-9 h-9 rounded-full bg-cyan-500 text-slate-950 flex items-center justify-center hover:bg-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0"
+              >
                 <Send className="w-4 h-4 ml-0.5" />
               </button>
             </form>
