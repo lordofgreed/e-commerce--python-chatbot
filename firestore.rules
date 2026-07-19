@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net (default-deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- REUSABLE GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Role-based authorization checks
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'stock'])
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() <= 100
+        && data.category is string && data.category.size() <= 50
+        && data.price is number && data.price >= 0
+        && data.stock is int && data.stock >= 0;
+    }
+
+    function isValidFaq(data) {
+      return data.keys().hasAll(['id', 'question', 'answer', 'category'])
+        && data.id is string && data.id.size() <= 128
+        && data.question is string && data.question.size() <= 500
+        && data.answer is string && data.answer.size() <= 1000
+        && data.category is string && (data.category == 'shipping' || data.category == 'returns' || data.category == 'warranty' || data.category == 'payments' || data.category == 'general');
+    }
+
+    function isValidStoreInfo(data) {
+      return data.keys().hasAll(['id', 'store_name', 'support_email'])
+        && data.id is string && data.id.size() <= 128
+        && data.store_name is string && data.store_name.size() <= 100
+        && data.support_email is string && data.support_email.size() <= 100;
+    }
+
+    // --- COLLECTION RULE MATCHES ---
+
+    // 1. Products Collection
+    match /products/{productId} {
+      allow read: if true; // Public read-only access for customers and chatbot
+      
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && (
+        // Only allow changes to specific inventory or pricing fields
+        incoming().diff(existing()).affectedKeys().hasAny(['price', 'discount_price', 'stock', 'rating', 'reviews_count', 'updated_at'])
+      );
+      
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // 2. FAQs Collection
+    match /faqs/{faqId} {
+      allow read: if true; // Public read-only access for customers and chatbot
+      
+      allow create: if isAdmin() && isValidId(faqId) && isValidFaq(incoming());
+      
+      allow update: if isAdmin() && isValidId(faqId) && isValidFaq(incoming());
+      
+      allow delete: if isAdmin() && isValidId(faqId);
+    }
+
+    // 3. Store Info Collection
+    match /store_info/{infoId} {
+      allow read: if true; // Public read-only access for customers and chatbot
+      
+      allow create: if isAdmin() && isValidId(infoId) && isValidStoreInfo(incoming());
+      
+      allow update: if isAdmin() && isValidId(infoId) && isValidStoreInfo(incoming());
+      
+      allow delete: if isAdmin() && isValidId(infoId);
+    }
+
+    // 4. Admins collection (Lookup helper)
+    match /admins/{adminId} {
+      allow read: if isSignedIn() && request.auth.uid == adminId;
+      allow write: if false; // Admins can only be provisioned server-side
+    }
+  }
+}

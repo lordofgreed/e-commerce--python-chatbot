@@ -647,51 +647,79 @@ export const dbService = {
 
   // --- PRODUCTS CRUD ---
   async getProducts(): Promise<Product[]> {
+    let products: Product[] = [];
     if (hasSupabaseConfig && supabase) {
       try {
         const { data, error } = await supabase.from('products').select('*').order('created_at', { ascending: false });
         if (error) {
           console.warn('Products table check failed. Returning local mock products.', error.message);
-          return getLocalStorageItem<Product>('ec_products');
+          products = getLocalStorageItem<Product>('ec_products');
+        } else {
+          products = data || [];
         }
-        return data || [];
       } catch (err: any) {
         console.warn('Supabase getProducts failed, falling back to local products:', err.message || err);
-        return getLocalStorageItem<Product>('ec_products');
+        products = getLocalStorageItem<Product>('ec_products');
       }
     } else {
-      return getLocalStorageItem<Product>('ec_products');
+      products = getLocalStorageItem<Product>('ec_products');
     }
+
+    // Trigger asynchronous non-blocking synchronization to Firebase Firestore
+    try {
+      const { syncAllToFirebase } = await import('./firebaseSync');
+      syncAllToFirebase(products).catch(e => console.warn('[Firebase Sync] Background sync failed:', e));
+    } catch (e) {
+      // Ignored if file loading fails
+    }
+
+    return products;
   },
 
   async createProduct(product: Omit<Product, 'id'>): Promise<Product> {
+    let newProduct: Product;
     if (hasSupabaseConfig && supabase) {
       const { data, error } = await supabase.from('products').insert(product).select().single();
       if (error) throw error;
-      return data;
+      newProduct = data;
     } else {
       const products = getLocalStorageItem<Product>('ec_products');
-      const newProduct = { ...product, id: `prod-${Math.random().toString(36).substr(2, 9)}` };
+      newProduct = { ...product, id: `prod-${Math.random().toString(36).substr(2, 9)}` };
       products.unshift(newProduct);
       setLocalStorageItem('ec_products', products);
-      return newProduct;
     }
+
+    // Trigger background sync for the newly created product
+    try {
+      const { syncSingleProductToFirebase } = await import('./firebaseSync');
+      syncSingleProductToFirebase(newProduct).catch(e => console.warn('[Firebase Sync] Single create sync failed:', e));
+    } catch (e) {}
+
+    return newProduct;
   },
 
   async updateProduct(id: string, updates: Partial<Product>): Promise<Product> {
+    let updated: Product;
     if (hasSupabaseConfig && supabase) {
       const { data, error } = await supabase.from('products').update(updates).eq('id', id).select().single();
       if (error) throw error;
-      return data;
+      updated = data;
     } else {
       const products = getLocalStorageItem<Product>('ec_products');
       const index = products.findIndex(p => p.id === id);
       if (index === -1) throw new Error('Product not found');
-      const updated = { ...products[index], ...updates };
+      updated = { ...products[index], ...updates };
       products[index] = updated;
       setLocalStorageItem('ec_products', products);
-      return updated;
     }
+
+    // Trigger background sync for the updated product
+    try {
+      const { syncSingleProductToFirebase } = await import('./firebaseSync');
+      syncSingleProductToFirebase(updated).catch(e => console.warn('[Firebase Sync] Single update sync failed:', e));
+    } catch (e) {}
+
+    return updated;
   },
 
   async deleteProduct(id: string): Promise<void> {

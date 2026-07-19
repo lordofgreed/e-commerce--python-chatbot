@@ -6,8 +6,24 @@ from chatbot.logger import logger
 class ProductService:
     @staticmethod
     def get_products_from_context(session_context: Dict[str, Any]) -> List[Product]:
-        """Parse products list from the session context passed by the frontend."""
-        products_data = session_context.get("products") or []
+        """Parse products list from Firebase Firestore, falling back to session context."""
+        from chatbot.services.firebase_service import FirebaseService
+        
+        products_data = []
+        try:
+            # Try loading from Firestore first as primary live database source
+            firebase_products = FirebaseService.get_products()
+            if firebase_products:
+                products_data = firebase_products
+                logger.info(f"Loaded {len(products_data)} live products from Firebase Firestore.")
+        except Exception as e:
+            logger.warn(f"Failed to query products from Firestore: {e}. Falling back to session context.")
+
+        if not products_data:
+            products_data = session_context.get("products") or []
+            if products_data:
+                logger.info(f"Loaded {len(products_data)} fallback products from frontend session context.")
+
         products = []
         for p in products_data:
             if isinstance(p, dict):

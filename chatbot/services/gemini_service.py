@@ -81,9 +81,12 @@ class GeminiService:
     @classmethod
     def build_system_instruction(cls, products: List[Product]) -> str:
         """
-        Builds a comprehensive system instruction including the live product catalog data.
+        Builds a comprehensive system instruction including the live product catalog data,
+        live FAQs, and live store policy settings fetched from Firebase Firestore.
         """
-        # Format the products catalog compactly
+        from chatbot.services.firebase_service import FirebaseService
+
+        # 1. Format the products catalog compactly
         catalog_lines = []
         for p in products:
             stock_status = "In Stock" if p.stock > 0 else "Out of Stock"
@@ -91,6 +94,46 @@ class GeminiService:
                 f"- [ID: {p.id}] {p.name} | Category: {p.category} | Price: ₹{p.price:,.2f} | Stock: {p.stock} ({stock_status}) | Description: {p.description} | Warranty: {p.warranty or '1 Year Warranty'} | Return Policy: {p.return_policy or '30-Day Return'}"
             )
         catalog_text = "\n".join(catalog_lines)
+
+        # 2. Fetch Live FAQs from Firestore
+        faq_lines = []
+        try:
+            live_faqs = FirebaseService.get_faqs()
+            for faq in live_faqs:
+                faq_lines.append(f"Q: {faq.get('question')} | A: {faq.get('answer')} (Category: {faq.get('category')})")
+        except Exception as e:
+            logger.warn(f"Failed to fetch live FAQs for system instructions: {e}")
+        faq_text = "\n".join(faq_lines) if faq_lines else "Use default policies."
+
+        # 3. Fetch Live Store Info/Policies from Firestore
+        store_text = ""
+        try:
+            live_store = FirebaseService.get_store_info()
+            if live_store:
+                store_text = (
+                    f"Store Name: {live_store.get('store_name', 'OGhaitong')}\n"
+                    f"Support Email: {live_store.get('support_email', 'support@oghaitong.com')}\n"
+                    f"Support Phone: {live_store.get('support_phone', '+91 98765 43210')}\n"
+                    f"Headquarters: {live_store.get('address', 'Bengaluru, India')}\n"
+                    f"Shipping Policy: {live_store.get('shipping_policy', 'Free standard global shipping on premium items (3-5 business days).')}\n"
+                    f"Return Policy: {live_store.get('return_policy', '30-day hassle-free window for unused products in original packaging.')}\n"
+                    f"Warranty Policy: {live_store.get('warranty_policy', '1-Year limited hardware warranty.')}\n"
+                    f"Promo Codes / Offers: {live_store.get('promo_codes', 'OGGAMER10 (10% off for purchases over ₹1,000), WELCOME10 (10% off first order)')}"
+                )
+        except Exception as e:
+            logger.warn(f"Failed to fetch live store info for system instructions: {e}")
+
+        if not store_text:
+            # Traditional default guidelines fallback
+            store_text = (
+                "Store Name: OGhaitong\n"
+                "Support Email: support@oghaitong.com\n"
+                "Support Phone: +91 98765 43210\n"
+                "Shipping Policy: Free standard global shipping on premium items (3-5 business days).\n"
+                "Return Policy: 30-day hassle-free window for unused products in original packaging. Email support@oghaitong.com.\n"
+                "Warranty Policy: 1-Year limited hardware warranty.\n"
+                "Promo Codes / Offers: OGGAMER10 (10% off for purchases over ₹1,000), WELCOME10 (10% off on first purchase)."
+            )
 
         return (
             "You are Oghaitong, the highly intelligent, friendly, and ultra-premium AI shopping assistant "
@@ -100,6 +143,14 @@ class GeminiService:
             "--- LIVE PRODUCT CATALOG ---\n"
             f"{catalog_text}\n"
             "----------------------------\n\n"
+
+            "--- LIVE STORE CONFIGURATION & POLICIES ---\n"
+            f"{store_text}\n"
+            "------------------------------------------\n\n"
+
+            "--- LIVE STORE KNOWLEDGE & FREQUENT QUESTIONS ---\n"
+            f"{faq_text}\n"
+            "--------------------------------------------------\n\n"
             
             "--- ABSOLUTE COMMANDMENTS ---\n"
             "1. ONLY recommend products that exist in the LIVE PRODUCT CATALOG above. Do NOT invent, hallucinate, or recommend fake products, fake specs, or fake prices.\n"
@@ -109,11 +160,6 @@ class GeminiService:
             "5. Proactively suggest complementary cross-sell or upsell products from the catalog if relevant (e.g. if looking at smartphones, suggest a power bank; if looking at laptops, suggest accessories like mechanical keyboards). ONLY recommend cross-sells that actually exist in the live catalog above.\n"
             "6. Remember conversation memory: if the user mentions their budget, category interest, or preference, respect it in subsequent turns of the conversation.\n"
             "7. Keep responses beautiful, highly structured, inviting, and formatted in clean Markdown with professional emojis. Use bullet points for easy scanning.\n"
-            "8. Support customer service queries using these exact policies:\n"
-            "   - Shipping Speed: Free standard global shipping on premium items (3-5 business days).\n"
-            "   - Return / Replace: 30-day hassle-free window for unused products in original packaging. Email support@oghaitong.com.\n"
-            "   - Warranty: 1-Year limited hardware warranty.\n"
-            "   - Promo Codes: OGGAMER10 (10% off for purchases over ₹1,000), WELCOME10 (10% off on first purchase).\n"
-            "   - Contact: Reach human support squads at support@oghaitong.com.\n"
-            "   - Address Update: Change is eligible within 2 hours of placement, before order status is Shipped.\n"
+            "8. Base your customer service, shipping speed, returns, promo, contact, and warranty replies on the LIVE STORE CONFIGURATION, POLICIES, and FAQs provided above. If no match is found, refer to them gracefully.\n"
+            "9. For updating the delivery address: check if eligible (usually eligible within 2 hours of placement, before order status is Shipped).\n"
         )

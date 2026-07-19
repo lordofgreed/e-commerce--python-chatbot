@@ -1,0 +1,71 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Stores e-commerce products with prices, specifications, and live inventory status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique identifier of the product" },
+        "name": { "type": "string", "maxLength": 100, "description": "Full name of the product" },
+        "category": { "type": "string", "description": "Category of the product" },
+        "brand": { "type": "string", "description": "Brand of the product" },
+        "price": { "type": "number", "description": "Price of the product in INR" },
+        "discount_price": { "type": "number", "description": "Optional discounted price in INR" },
+        "stock": { "type": "integer", "description": "Stock quantity available" },
+        "rating": { "type": "number", "description": "Average rating of the product" },
+        "reviews_count": { "type": "integer", "description": "Total number of customer reviews" },
+        "description": { "type": "string", "maxLength": 1000, "description": "Short description" },
+        "specifications": { "type": "string", "description": "Comma-separated key-value pairs of technical specs" },
+        "features": { "type": "string", "description": "Key highlights and features of the product" },
+        "tags": { "type": "string", "description": "Search tags for recommendations" },
+        "image_url": { "type": "string", "description": "Primary product image URL" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "stock"]
+    },
+    "Faq": {
+      "title": "Faq",
+      "description": "Frequently asked questions for customer service and policies.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "question": { "type": "string", "maxLength": 500 },
+        "answer": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["shipping", "returns", "warranty", "payments", "general"] }
+      },
+      "required": ["id", "question", "answer", "category"]
+    },
+    "StoreInfo": {
+      "title": "StoreInfo",
+      "description": "Global settings, support details, and policy configurations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "store_name": { "type": "string" },
+        "support_email": { "type": "string" },
+        "support_phone": { "type": "string" },
+        "address": { "type": "string" },
+        "shipping_policy": { "type": "string" },
+        "return_policy": { "type": "string" },
+        "warranty_policy": { "type": "string" },
+        "promo_codes": { "type": "string" }
+      },
+      "required": ["id", "store_name", "support_email"]
+    }
+  },
+  "firestore": {
+    "products/{productId}": {
+      "schema": "Product",
+      "description": "E-commerce product items collection"
+    },
+    "faqs/{faqId}": {
+      "schema": "Faq",
+      "description": "Knowledge-base FAQs for user queries"
+    },
+    "store_info/{infoId}": {
+      "schema": "StoreInfo",
+      "description": "Global store policies and support details"
+    }
+  }
+}
