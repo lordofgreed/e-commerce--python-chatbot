@@ -99,15 +99,19 @@ async function startServer() {
     }
 
     const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
-    const pyProcess = spawn(pythonCmd, [path.join(process.cwd(), 'chatbot', 'app.py')]);
+    const pyProcess = spawn(pythonCmd, [path.join(process.cwd(), 'chatbot', 'app.py')], { env: process.env });
 
     let stdoutData = '';
     let stderrData = '';
 
     // Write the full rich request body into the Python process's stdin
     try {
-      pyProcess.stdin.write(JSON.stringify(req.body));
-      pyProcess.stdin.end();
+      if (pyProcess.stdin) {
+        pyProcess.stdin.write(JSON.stringify(req.body));
+        pyProcess.stdin.end();
+      } else {
+        console.error('Python child process stdin is null. It may have failed to spawn.');
+      }
     } catch (stdinErr: any) {
       console.error('Failed to write JSON payload to Python stdin:', stdinErr.message);
     }
@@ -121,6 +125,8 @@ async function startServer() {
     });
 
     pyProcess.on('close', (code) => {
+      if (res.headersSent) return;
+
       if (code !== 0) {
         console.warn(`Python chatbot app.py exited with code ${code}. Stderr: ${stderrData}. Using fallback JS logic.`);
         const reply = getFallbackJsReply(message);
@@ -180,6 +186,7 @@ async function startServer() {
 
     pyProcess.on('error', (err) => {
       console.warn('Could not spawn Python process. Using fallback JS logic.', err.message);
+      if (res.headersSent) return;
       const reply = getFallbackJsReply(message);
       return res.json({ 
         reply, 
