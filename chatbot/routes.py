@@ -27,7 +27,8 @@ def handle_message(request_data: Dict[str, Any]) -> Dict[str, Any]:
             message=req.message,
             current_intent=intent,
             session_state=prev_session_state,
-            session_context=req.session_context
+            session_context=req.session_context,
+            history=req.history
         )
         
         # Create response payload

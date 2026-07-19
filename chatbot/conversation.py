@@ -39,7 +39,8 @@ class ConversationManager:
         message: str, 
         current_intent: str, 
         session_state: Dict[str, Any], 
-        session_context: Dict[str, Any]
+        session_context: Dict[str, Any],
+        history: Optional[List[Dict[str, Any]]] = None
     ) -> Tuple[str, Dict[str, Any], List[str]]:
         """
         Process a single chat turn. Resolves multi-turn flows (cancellation reasons, 
@@ -154,6 +155,45 @@ class ConversationManager:
             if success:
                 session.recent_intent = "UNKNOWN"
             return reply, session.to_dict(), default_quick_replies
+
+        # -------------------------------------------------------------
+        # 1.5. GEMINI AI SHOPPING ASSISTANT INTEGRATION
+        # -------------------------------------------------------------
+        from chatbot.services.gemini_service import GeminiService
+        if GeminiService.get_api_key():
+            # Gather live products
+            from chatbot.services.product_service import ProductService
+            products_list = ProductService.get_products_from_context(session_context)
+            
+            # Format history for Gemini API
+            gemini_contents = []
+            if history:
+                for h in history:
+                    # Map bot role to model
+                    role = "user" if h.get("role") == "user" else "model"
+                    text = h.get("text", h.get("message", ""))
+                    if text:
+                        gemini_contents.append({
+                            "role": role,
+                            "parts": [{"text": text}]
+                        })
+            
+            # Append the current user message
+            gemini_contents.append({
+                "role": "user",
+                "parts": [{"text": message}]
+            })
+            
+            # Build system instruction with live product catalog
+            sys_instruction = GeminiService.build_system_instruction(products_list)
+            
+            # Request intelligent response from Gemini
+            gemini_reply = GeminiService.call_gemini(gemini_contents, sys_instruction)
+            if gemini_reply:
+                # Update recent intent to match current if applicable
+                if current_intent != Intents.UNKNOWN:
+                    session.recent_intent = current_intent
+                return gemini_reply, session.to_dict(), default_quick_replies
 
         # -------------------------------------------------------------
         # 2. INTENT HANDLER ROUTING
@@ -317,8 +357,7 @@ class ConversationManager:
             )
             return reply, session.to_dict(), ["📞 Contact Support", "🏠 Main Menu"]
 
-        reply = (
-            "Sorry, I couldn't fully understand your request. 💬\n\n"
-            "I'm always learning! In the meantime, you can easily tap or choose one of these priority customer service options:"
-        )
+        # Fallback to the advanced Python recommendation/support helper
+        from chatbot.services.product_service import ProductService
+        reply = ProductService.answer_product_question(message, session_context)
         return reply, session.to_dict(), default_quick_replies

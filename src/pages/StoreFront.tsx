@@ -4,7 +4,7 @@ import {
   Volume2, Music, Bluetooth, Headphones, ChevronLeft, ChevronRight, Sparkles, 
   Flame, ShoppingBag, ArrowUp, Send, CheckCircle, Smartphone, Laptop, Gamepad2, 
   Watch, Camera, Heart, HelpCircle, Gift, Users, RotateCcw, ShieldCheck, Mail,
-  Mic, Radio, Monitor, MessageSquare
+  Mic, Radio, Monitor, MessageSquare, X
 } from 'lucide-react';
 import { Product, CartItem, Category, Brand, PromoBanner, Review } from '../types';
 import { dbService } from '../services/db';
@@ -65,6 +65,21 @@ export default function StoreFront({
   const [isBotTyping, setIsBotTyping] = useState(false);
   const [chatSessionState, setChatSessionState] = useState<any>({});
   const [quickReplies, setQuickReplies] = useState<string[]>([]);
+  const [showWelcomeBubble, setShowWelcomeBubble] = useState(true);
+
+  // Floating bubble auto-reappear delay when chat is closed
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (!isChatOpen) {
+      // Reappear after 15 seconds of inactivity/closed status
+      timer = setTimeout(() => {
+        setShowWelcomeBubble(true);
+      }, 15000);
+    } else {
+      setShowWelcomeBubble(false);
+    }
+    return () => clearTimeout(timer);
+  }, [isChatOpen]);
 
   // Draggable Chat Position State
   const [chatPosition, setChatPosition] = useState<{ x: number; y: number } | null>(null);
@@ -1559,6 +1574,43 @@ export default function StoreFront({
             </form>
           </div>
         )}
+
+        {/* Floating Welcome Bubble */}
+        <div 
+          className={`absolute bottom-16 right-0 mr-2 mb-2 w-72 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border border-cyan-500/30 rounded-2xl p-4 shadow-[0_10px_30px_rgba(6,182,212,0.25)] text-left flex items-start gap-3 transition-all duration-500 ease-out z-50 hover:-translate-y-1 ${
+            showWelcomeBubble && !isChatOpen
+              ? 'opacity-100 translate-y-0 scale-100' 
+              : 'opacity-0 translate-y-4 scale-90 pointer-events-none'
+          }`}
+        >
+          {/* Pulsing indicator */}
+          <div className="absolute -top-1 -left-1 w-3 h-3 rounded-full bg-cyan-400 animate-ping" />
+          <div className="absolute -top-1 -left-1 w-3 h-3 rounded-full bg-cyan-500" />
+          
+          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-violet-600 to-cyan-400 flex items-center justify-center shrink-0 font-extrabold text-white text-xs shadow-md">
+            🤖
+          </div>
+          <div className="flex-1">
+            <h4 className="text-xs font-black text-white leading-tight">Oghaitong AI</h4>
+            <p className="text-[11px] text-slate-300 font-medium mt-1 leading-normal">
+              👋 Need shopping advice or looking for the perfect gear? Ask me anything!
+            </p>
+          </div>
+          {/* Close button for the bubble */}
+          <button 
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowWelcomeBubble(false);
+            }}
+            className="text-slate-400 hover:text-white transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+          
+          {/* Speech bubble tail */}
+          <div className="absolute bottom-[-6px] right-6 w-3 h-3 bg-slate-950 border-r border-b border-cyan-500/30 transform rotate-45" />
+        </div>
 
         {/* Floating Action Button */}
         <button
