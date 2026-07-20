@@ -76,85 +76,361 @@ class ConversationManager:
         ]
 
         # -------------------------------------------------------------
-        # 1. FLOW OVERRIDES: Check if we are continuation of an active flow
+        # 1. GUIDED INTERACTIVE STATEFUL WORKFLOWS
         # -------------------------------------------------------------
-        
-        # CASE A: TRACK_ORDER Continuation
-        if session.recent_intent == Intents.TRACK_ORDER and current_intent == Intents.UNKNOWN:
-            # If the user typed something that looks like search input, process it
-            if OrderService.validate_tracking_input(message):
-                order = OrderService.search_order(message, session_context)
-                if order:
-                    session.order_id = order.id
-                    session.recent_intent = "UNKNOWN" # reset flow
-                    reply = (
-                        f"🎉 **I found your order, {session.customer_name or 'Champion'}!** Here are the live logistics details:\n\n"
-                        f"• **Order ID:** `{order.id}`\n"
-                        f"• **Current Status:** **{order.status.upper()}**\n"
-                        f"• **Payment Status:** {order.payment_status}\n"
-                        f"• **Courier Partner:** {order.courier_partner}\n"
-                        f"• **Tracking Number:** `{order.tracking_number}`\n"
-                        f"• **Live Location:** *{order.current_location}*\n"
-                        f"• **Courier Estimated Arrival:** **3 business days**\n"
-                        f"• **Delivery Address:** {order.shipping_address.get('address', 'On file')}, {order.shipping_address.get('city', '')}\n"
-                        f"• **Total Amount Paid:** ₹{order.total_amount:,.2f}\n"
-                    )
-                    return reply, session.to_dict(), default_quick_replies
-                else:
-                    return (
-                        f"🔍 **Order not found.**\n\n"
-                        f"I scanned our live databases for **'{message}'** but couldn't locate any matching records.\n\n"
-                        f"Could you please verify your Order ID (starts with 'OG') or email address and reply again? Or choose one below:",
-                        session.to_dict(),
-                        ["📦 Track My Order", "📞 Contact Support", "🏠 Main Menu"]
-                    )
 
-        # CASE B: CANCEL_ORDER Continuation (Awaiting Cancellation Reason)
-        if session.recent_intent == Intents.CANCEL_ORDER:
-            # Check if user selected or provided a cancellation reason
-            reasons = ["changed mind", "wrong item", "found better price", "delivery delay", "other"]
-            cleaned_msg = message.lower().strip()
-            matched_reason = None
-            for r in reasons:
-                if r in cleaned_msg:
-                    matched_reason = r.title()
-                    break
+        # Define active workflow states
+        ACTIVE_WORKFLOW_STATES = {
+            "TRACK_ORDER_AWAITING_ID",
+            "CANCEL_ORDER_AWAITING_ID",
+            "CANCEL_ORDER_CONFIRMATION",
+            "RETURN_AWAITING_ID",
+            "RETURN_AWAITING_ACTION",
+            "RETURN_AWAITING_REASON",
+            "RETURN_AWAITING_IMAGES",
+            "REFUND_AWAITING_ID",
+            "WARRANTY_AWAITING_ID",
+            "SUPPORT_AWAITING_METHOD",
+            "SUPPORT_LIVE_CHAT_AWAITING_ISSUE",
+            "SUPPORT_EMAIL_AWAITING_ISSUE"
+        }
 
-            if matched_reason or len(message) > 4:
-                reason_to_use = matched_reason or message
-                order_id = session.order_id
-                
-                if not order_id:
-                    # Let's see if we have orders in context to cancel
-                    orders = OrderService.get_orders_from_context(session_context)
-                    if orders:
-                        # Pick most recent non-shipped order
-                        eligible_orders = [o for o in orders if o.status in ["pending", "paid"]]
-                        if eligible_orders:
-                            order_id = eligible_orders[-1].id
-                
-                if order_id:
-                    success, reply = OrderService.cancel_order(order_id, reason_to_use, session_context)
-                    if success:
-                        session.recent_intent = "UNKNOWN" # reset flow
-                    return reply, session.to_dict(), default_quick_replies
-                else:
-                    session.selected_options["cancel_reason"] = reason_to_use
-                    session.recent_intent = "CANCEL_ORDER_AWAITING_ID"
-                    return (
-                        f"Got it. Reason: *{reason_to_use}*.\n\n"
-                        f"To complete the cancellation, please enter or click your **Order ID** below:",
-                        session.to_dict(),
-                        [o.id for o in OrderService.get_orders_from_context(session_context) if o.status in ["pending", "paid"]][:3] + ["📞 Contact Support"]
-                    )
+        # GLOBAL RESET OVERRIDE
+        cleaned_msg = message.strip().lower()
+        if session.recent_intent in ACTIVE_WORKFLOW_STATES and cleaned_msg in ["cancel", "exit", "stop"]:
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            return (
+                "Workflow cancelled. What else can I help you with today? ⚡",
+                session.to_dict(),
+                default_quick_replies
+            )
 
-        # CASE C: CANCEL_ORDER Awaiting Order ID
-        if session.recent_intent == "CANCEL_ORDER_AWAITING_ID":
-            reason = session.selected_options.get("cancel_reason", "Changed Mind")
-            success, reply = OrderService.cancel_order(message, reason, session_context)
-            if success:
-                session.recent_intent = "UNKNOWN"
+        # 1.1 ACTIVE GUIDED WORKFLOWS STATE CONTINUATIONS
+
+        # TRACK_ORDER CONTINUATION
+        if session.recent_intent == "TRACK_ORDER_AWAITING_ID":
+            val = message.strip()
+            if not val or len(val) < 4:
+                return (
+                    "Please enter a valid Shipment ID or Order ID (at least 4 characters). You can also type **Cancel** to exit.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            from chatbot.services.placeholder_services import track_order
+            res_data = track_order(val)
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            reply = (
+                f"Thank you! Your Shipment ID has been received. Order tracking will become available once the shipment database is connected.\n\n"
+                f"ℹ️ **Shipment Details:**\n"
+                f"• **Order ID:** `{res_data['order_id']}`\n"
+                f"• **Status:** {res_data['status']}\n"
+                f"• **Courier:** {res_data['courier']}\n"
+                f"• **Location:** {res_data['current_location']}\n"
+                f"• **Est. Delivery:** {res_data['estimated_delivery']}"
+            )
             return reply, session.to_dict(), default_quick_replies
+
+        # CANCEL_ORDER CONTINUATIONS
+        if session.recent_intent == "CANCEL_ORDER_AWAITING_ID":
+            val = message.strip()
+            if not val or len(val) < 4:
+                return (
+                    "Please enter a valid Order ID (at least 4 characters). You can also type **Cancel** to exit.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            session.selected_options["cancel_order_id"] = val
+            session.recent_intent = "CANCEL_ORDER_CONFIRMATION"
+            return (
+                f"Are you sure you want to cancel this order ({val})?",
+                session.to_dict(),
+                ["YES", "NO"]
+            )
+
+        if session.recent_intent == "CANCEL_ORDER_CONFIRMATION":
+            choice = message.strip().upper()
+            if choice == "YES":
+                from chatbot.services.placeholder_services import cancel_order
+                order_id = session.selected_options.get("cancel_order_id", "Unknown")
+                res_data = cancel_order(order_id)
+                session.recent_intent = "UNKNOWN"
+                session.selected_options = {}
+                reply = (
+                    "Your cancellation request has been received successfully.\n\n"
+                    f"ℹ️ **Status:** Order `{order_id}` cancellation request recorded."
+                )
+                return reply, session.to_dict(), default_quick_replies
+            elif choice == "NO":
+                session.recent_intent = "UNKNOWN"
+                session.selected_options = {}
+                return (
+                    "Cancellation cancelled. Your order remains active! ⚡",
+                    session.to_dict(),
+                    default_quick_replies
+                )
+            else:
+                return (
+                    "Please confirm with **YES** or **NO**. Are you sure you want to cancel this order?",
+                    session.to_dict(),
+                    ["YES", "NO"]
+                )
+
+        # RETURN_REPLACE CONTINUATIONS
+        if session.recent_intent == "RETURN_AWAITING_ID":
+            val = message.strip()
+            if not val or len(val) < 4:
+                return (
+                    "Please enter a valid Order ID (at least 4 characters). You can also type **Cancel** to exit.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            session.selected_options["return_order_id"] = val
+            session.recent_intent = "RETURN_AWAITING_ACTION"
+            return (
+                "Would you like to Return or Replace the item?",
+                session.to_dict(),
+                ["Return", "Replace"]
+            )
+
+        if session.recent_intent == "RETURN_AWAITING_ACTION":
+            choice = message.strip().capitalize()
+            if choice not in ["Return", "Replace"]:
+                return (
+                    "Please choose either **Return** or **Replace**:",
+                    session.to_dict(),
+                    ["Return", "Replace"]
+                )
+            session.selected_options["return_action"] = choice
+            session.recent_intent = "RETURN_AWAITING_REASON"
+            return (
+                "Please tell us the reason.",
+                session.to_dict(),
+                ["Incorrect Item", "Defective/Damaged", "Performance Issues", "Changed Mind"]
+            )
+
+        if session.recent_intent == "RETURN_AWAITING_REASON":
+            reason = message.strip()
+            if not reason:
+                return (
+                    "Please tell us the reason.",
+                    session.to_dict(),
+                    ["Incorrect Item", "Defective/Damaged", "Performance Issues", "Changed Mind"]
+                )
+            session.selected_options["return_reason"] = reason
+            session.recent_intent = "RETURN_AWAITING_IMAGES"
+            return (
+                "(Optional) Please upload product images if any, or click **Skip** to submit.",
+                session.to_dict(),
+                ["Skip"]
+            )
+
+        if session.recent_intent == "RETURN_AWAITING_IMAGES":
+            images_input = message.strip()
+            images = []
+            if images_input.lower() != "skip" and images_input:
+                images.append(images_input)
+            from chatbot.services.placeholder_services import create_return_request
+            order_id = session.selected_options.get("return_order_id", "Unknown")
+            action = session.selected_options.get("return_action", "Return")
+            reason = session.selected_options.get("return_reason", "")
+            res_data = create_return_request(order_id, action, reason, images)
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            reply = (
+                "Your request has been submitted successfully.\n\n"
+                f"ℹ️ **Submission Details:**\n"
+                f"• **Order ID:** `{order_id}`\n"
+                f"• **Action:** {action}\n"
+                f"• **Reason:** {reason}"
+            )
+            return reply, session.to_dict(), default_quick_replies
+
+        # REFUND CONTINUATION
+        if session.recent_intent == "REFUND_AWAITING_ID":
+            val = message.strip()
+            if not val or len(val) < 4:
+                return (
+                    "Please enter a valid Refund ID or Order ID (at least 4 characters). You can also type **Cancel** to exit.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            from chatbot.services.placeholder_services import check_refund
+            res_data = check_refund(val)
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            reply = (
+                "Refund lookup will be available after payment database integration.\n\n"
+                f"ℹ️ **Refund Status Details:**\n"
+                f"• **Refund ID / Order ID:** `{val}`\n"
+                f"• **Status:** {res_data['status']}\n"
+                f"• **Refund Amount:** {res_data['refund_amount']}\n"
+                f"• **Refund Method:** {res_data['refund_method']}\n"
+                f"• **Expected Completion:** {res_data['expected_date']}"
+            )
+            return reply, session.to_dict(), default_quick_replies
+
+        # WARRANTY CONTINUATION
+        if session.recent_intent == "WARRANTY_AWAITING_ID":
+            val = message.strip()
+            if not val or len(val) < 4:
+                return (
+                    "Please enter a valid Product Serial Number or Order ID (at least 4 characters). You can also type **Cancel** to exit.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            from chatbot.services.placeholder_services import check_warranty
+            res_data = check_warranty(val)
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            reply = (
+                "Warranty lookup will become available after the product database is connected.\n\n"
+                f"ℹ️ **Warranty Details:**\n"
+                f"• **Serial/Order ID:** `{val}`\n"
+                f"• **Warranty Status:** {res_data['status']}\n"
+                f"• **Expiry Date:** {res_data['expiry_date']}\n"
+                f"• **Coverage:** {res_data['coverage']}"
+            )
+            return reply, session.to_dict(), default_quick_replies
+
+        # SUPPORT CONTINUATIONS
+        if session.recent_intent == "SUPPORT_AWAITING_METHOD":
+            choice = message.strip().lower()
+            if "live" in choice or "chat" in choice:
+                session.recent_intent = "SUPPORT_LIVE_CHAT_AWAITING_ISSUE"
+                return (
+                    "Please describe the issue you are experiencing.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            elif "email" in choice or "ticket" in choice:
+                session.recent_intent = "SUPPORT_EMAIL_AWAITING_ISSUE"
+                return (
+                    "Please describe the issue for your email ticket.",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            elif "phone" in choice or "call" in choice:
+                session.recent_intent = "UNKNOWN"
+                session.selected_options = {}
+                reply = (
+                    "Our customer support squad is standing by!\n\n"
+                    "📞 **Phone Support:**\n"
+                    "• **Number:** +91 98765 43210\n"
+                    "• **Business Hours:** Mon - Sat, 9:00 AM to 6:00 PM IST"
+                )
+                return reply, session.to_dict(), default_quick_replies
+            else:
+                return (
+                    "Please select one of the contact options below:",
+                    session.to_dict(),
+                    ["Live Chat", "Email Support", "Phone Support"]
+                )
+
+        if session.recent_intent == "SUPPORT_LIVE_CHAT_AWAITING_ISSUE":
+            val = message.strip()
+            if not val:
+                return (
+                    "Please describe your issue so we can connect you to the right agent:",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            from chatbot.services.placeholder_services import create_live_chat
+            res_data = create_live_chat(val)
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            reply = (
+                "Connecting to a live agent...\n\n"
+                f"ℹ️ **Chat Request Status:** {res_data['message']}\n"
+                f"• **Session ID:** `{res_data['chat_session_id']}`\n"
+                f"• **Subject:** {val}"
+            )
+            return reply, session.to_dict(), default_quick_replies
+
+        if session.recent_intent == "SUPPORT_EMAIL_AWAITING_ISSUE":
+            val = message.strip()
+            if not val:
+                return (
+                    "Please describe your issue to submit a support ticket:",
+                    session.to_dict(),
+                    ["Cancel"]
+                )
+            from chatbot.services.placeholder_services import create_support_ticket
+            res_data = create_support_ticket(val)
+            session.recent_intent = "UNKNOWN"
+            session.selected_options = {}
+            reply = (
+                "Your support ticket has been created successfully. We'll reach out to you within 12-24 hours.\n\n"
+                f"ℹ️ **Ticket Details:**\n"
+                f"• **Ticket ID:** `{res_data['ticket_id']}`\n"
+                f"• **Subject:** {val}"
+            )
+            return reply, session.to_dict(), default_quick_replies
+
+
+        # 1.2 WORKFLOW INITIATION ROUTERS
+        # Catch and initiate interactive stateful workflows when matched from direct intents or button text
+
+        # A. Track My Order
+        if current_intent == Intents.TRACK_ORDER:
+            session.recent_intent = "TRACK_ORDER_AWAITING_ID"
+            session.selected_options = {}
+            return (
+                "Please enter your Shipment ID or Order ID.",
+                session.to_dict(),
+                ["Cancel"]
+            )
+            
+        # B. Cancel My Order
+        if current_intent == Intents.CANCEL_ORDER:
+            session.recent_intent = "CANCEL_ORDER_AWAITING_ID"
+            session.selected_options = {}
+            return (
+                "Please enter your Order ID.",
+                session.to_dict(),
+                ["Cancel"]
+            )
+            
+        # C. Return / Replace Item
+        if current_intent == Intents.RETURN_REPLACE:
+            session.recent_intent = "RETURN_AWAITING_ID"
+            session.selected_options = {}
+            return (
+                "Please enter your Order ID.",
+                session.to_dict(),
+                ["Cancel"]
+            )
+            
+        # D. Refund Status
+        if current_intent == Intents.REFUND_STATUS:
+            session.recent_intent = "REFUND_AWAITING_ID"
+            session.selected_options = {}
+            return (
+                "Please enter your Refund ID or Order ID.",
+                session.to_dict(),
+                ["Cancel"]
+            )
+            
+        # E. Warranty Information
+        if "warranty" in cleaned_msg or current_intent == "WARRANTY_INFO":
+            session.recent_intent = "WARRANTY_AWAITING_ID"
+            session.selected_options = {}
+            return (
+                "Please enter your Product Serial Number or Order ID.",
+                session.to_dict(),
+                ["Cancel"]
+            )
+            
+        # F. Contact Support
+        if current_intent == Intents.CONTACT_SUPPORT:
+            session.recent_intent = "SUPPORT_AWAITING_METHOD"
+            session.selected_options = {}
+            return (
+                "How would you like to contact us?",
+                session.to_dict(),
+                ["Live Chat", "Email Support", "Phone Support"]
+            )
 
         # -------------------------------------------------------------
         # 1.5. GEMINI AI SHOPPING ASSISTANT INTEGRATION
