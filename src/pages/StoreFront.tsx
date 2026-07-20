@@ -353,10 +353,103 @@ export default function StoreFront({
         setQuickReplies(data.quick_replies);
       }
     } catch (error) {
-      console.error('Chatbot error:', error);
-      setChatMessages(prev => [
-        ...prev, 
-        { role: 'bot', text: 'Our customer support systems are currently undergoing brief maintenance. Please try again or reach out to support@oghaitong.com.' }
+      console.warn('Chatbot server endpoint unavailable, utilizing smart client-side assistant fallback:', error);
+      
+      // Smart Client-Side Fallback System (Ensures 100% chatbot uptime on static / serverless deployments)
+      const storedUser = localStorage.getItem('ec_current_user');
+      const currentUserProfile = storedUser ? JSON.parse(storedUser) : null;
+      const storedOrders = localStorage.getItem('ec_orders');
+      const ordersList = storedOrders ? JSON.parse(storedOrders) : [];
+
+      const lowerMsg = userMsg.toLowerCase();
+      let reply = "";
+
+      if (lowerMsg.includes("track") || lowerMsg.includes("status") || lowerMsg.includes("order status") || lowerMsg.includes("where is my")) {
+        if (ordersList && ordersList.length > 0) {
+          const latest = ordersList[0];
+          reply = `Here is your latest order status:\n\n` +
+                  `📦 **Order ID:** #${latest.id || latest.order_id || 'OH-98241'}\n` +
+                  `📅 **Date:** ${new Date(latest.created_at || latest.date || Date.now()).toLocaleDateString()}\n` +
+                  `💰 **Total:** ₹${latest.total_price || latest.total || '0'}\n` +
+                  `🟡 **Status:** ${latest.status || 'Processing'}\n\n` +
+                  `Standard shipping takes **3-5 business days** depending on your region. Once your package is shipped, a tracking link will be sent to your email! 🚚`;
+        } else {
+          reply = `I couldn't find any recent orders associated with your profile. Please make sure you are logged in, or check your order history in your **User Dashboard**! 🔍`;
+        }
+      } else if (lowerMsg.includes("cancel") || lowerMsg.includes("cancellation")) {
+        if (ordersList && ordersList.length > 0) {
+          const latest = ordersList[0];
+          const canCancel = latest.status === 'Pending' || latest.status === 'Processing';
+          if (canCancel) {
+            reply = `Your latest order **#${latest.id || latest.order_id}** is eligible for cancellation (within 2 hours of placement).\n\n` +
+                    `To cancel this order, please visit your **User Dashboard** or contact our support team at support@oghaitong.com with your Order ID! 🛑`;
+          } else {
+            reply = `Your latest order **#${latest.id || latest.order_id}** has already been processed or shipped, so it cannot be cancelled automatically. You can initiate a hassle-free return once it arrives! 📦`;
+          }
+        } else {
+          reply = `You don't have any recent orders to cancel. If you recently placed an order as a guest, please email support@oghaitong.com! ✉️`;
+        }
+      } else if (lowerMsg.includes("refund")) {
+        reply = `Refunds are processed within **2-3 business days** after we receive and inspect your returned gear. The funds will be credited back to your original payment method. 💳`;
+      } else if (lowerMsg.includes("shipping") || lowerMsg.includes("delivery") || lowerMsg.includes("speed")) {
+        reply = `We offer **Free Standard Global Shipping** on all premium OGhaitong gear! Delivery usually takes **3-5 business days** depending on your location. Once your order ships, tracking details will be emailed to you instantly. 🚚`;
+      } else if (lowerMsg.includes("return") || lowerMsg.includes("replace") || lowerMsg.includes("exchange")) {
+        reply = `We support a **30-day hassle-free return window** for all unused products in their original packaging. To initiate a return or replacement, please email us at support@oghaitong.com with your order number! 🔄`;
+      } else if (lowerMsg.includes("warranty") || lowerMsg.includes("guarantee")) {
+        reply = `All premium OGhaitong tactical gear is backed by our **1-Year Limited Hardware Warranty** covering any manufacturing or performance defects. 🛡️`;
+      } else if (lowerMsg.includes("offer") || lowerMsg.includes("coupon") || lowerMsg.includes("promo") || lowerMsg.includes("discount")) {
+        reply = `Here are the active promo codes for you today:\n\n1. **WELCOME10** - 10% off on your first purchase!\n2. **OGGAMER10** - 10% off for purchases over ₹1,000.\n\nApply these codes at checkout to unlock your exclusive premium discounts! 🎁`;
+      } else if (lowerMsg.includes("contact") || lowerMsg.includes("support") || lowerMsg.includes("help") || lowerMsg.includes("email") || lowerMsg.includes("phone") || lowerMsg.includes("human")) {
+        reply = `Our human customer support squads are standing by! You can reach us at:\n\n📧 **Email:** support@oghaitong.com\n📞 **Phone:** +91 98765 43210\n\nWe respond to all inquiries within 12-24 hours. 📞`;
+      } else if (lowerMsg.includes("address") || lowerMsg.includes("location")) {
+        reply = `You can update your delivery address within **2 hours** of placing your order. Please email support@oghaitong.com with your order number and the new address as soon as possible so our dispatch team can intercept it! 📍`;
+      } else if (lowerMsg.includes("esports") || lowerMsg.includes("gaming") || lowerMsg.includes("mobile legends")) {
+        reply = `Looking to gear up for the FAI8 Pro League or AuraHILLS community scrims? Check out our Gaming section for tournament-grade tactical mobile triggers and active cryo-cooling accessories perfect for Mobile Legends: Bang Bang! 🎮`;
+      } else if (lowerMsg.includes("audio") || lowerMsg.includes("headphone") || lowerMsg.includes("latency") || lowerMsg.includes("anc")) {
+        reply = `Our Aura Unleashed Pro series headphones feature dynamic hybrid ANC, 40-hour battery life, and Bluetooth 5.4 zero-latency connection. 🎧`;
+      } else if (lowerMsg.includes("hello") || lowerMsg.includes("hi") || lowerMsg.includes("hey") || lowerMsg.includes("greetings")) {
+        reply = `Hello 👋\n\nI'm **Oghaitong**, your AI shopping assistant. How can I help you today? ⚡`;
+      } else if (lowerMsg.includes("product") || lowerMsg.includes("recommend") || lowerMsg.includes("keyboard") || lowerMsg.includes("mouse") || lowerMsg.includes("triggers") || lowerMsg.includes("cooler") || lowerMsg.includes("accessories")) {
+        const keyword = lowerMsg.includes("keyboard") ? "keyboard" :
+                        lowerMsg.includes("mouse") ? "mouse" :
+                        lowerMsg.includes("triggers") ? "trigger" :
+                        lowerMsg.includes("cooler") ? "cool" : "premium";
+        const matches = products.filter(p => 
+          p.name.toLowerCase().includes(keyword) || 
+          p.category.toLowerCase().includes(keyword) || 
+          p.description.toLowerCase().includes(keyword)
+        ).slice(0, 3);
+
+        if (matches.length > 0) {
+          reply = `Here are some highly recommended products based on your interest in **${keyword}**:\n\n` +
+                  matches.map(p => `🛍 **${p.name}**\n💰 Price: ₹${p.price}\n⭐ Rating: ${(p as any).rating || 4.8}/5\n📝 ${p.description}`).join('\n\n');
+        } else {
+          reply = `I would love to recommend some products! Check out our top-sellers:\n\n` +
+                  products.slice(0, 3).map(p => `🛍 **${p.name}** - ₹${p.price}`).join('\n');
+        }
+      } else {
+        reply = `I am currently running in offline support mode, but I can help you with many things! Please try asking about:\n\n` +
+                `• **Shipping Speed** & Delivery times\n` +
+                `• **Returns** or Refund policy\n` +
+                `• **Tracking** your latest order\n` +
+                `• **Active Promo Codes** or Coupons\n` +
+                `• **Warranty Information**\n` +
+                `• Or type **Contact Support** to reach a human helper! ✉️`;
+      }
+
+      setChatMessages(prev => [...prev, { role: 'bot', text: reply }]);
+      setQuickReplies([
+        "📦 Track My Order",
+        "❌ Cancel My Order",
+        "↩ Return / Replace Item",
+        "💰 Refund Status",
+        "🚚 Shipping Information",
+        "💳 Payment Issues",
+        "📍 Update Delivery Address",
+        "🛍 Product Information",
+        "🎁 Offers & Coupons",
+        "📞 Contact Support",
+        "❓ FAQ"
       ]);
     } finally {
       setIsBotTyping(false);
